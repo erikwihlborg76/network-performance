@@ -1,0 +1,46 @@
+# Architecture
+
+## Current implementation
+
+```mermaid
+flowchart TD
+  CLI[Python CLI] --> CFG[Explicit options and local Flent RC]
+  CLI --> IPERF[iperf3 bidirectional TCP and ICMP]
+  CFG --> RRUL[One live Flent RRUL run]
+  RRUL --> RAW[Raw result and metadata]
+  IPERF --> RAW
+  RAW --> DL[Download plot]
+  RAW --> UL[Upload plot]
+  RAW --> RTT[Ping plot]
+  DL --> COMB[Combined report]
+  UL --> COMB
+  RTT --> COMB
+  COMB --> CMP[Explicit comparison of completed runs]
+```
+
+`cli.py` parses arguments and `workflow.py` owns result directories and completion status. For RRUL, the CLI runs inside WSL2, where `flent.py` launches Flent for collection and offline plotting. `iperf3.py` saves iperf3 JSON and ICMP samples before plotting with Matplotlib. uv manages the project environment on each platform.
+
+Each benchmark creates a unique UTC-timestamped directory in the output parent. The raw Flent file is retained alongside `download.png`, `upload.png`, `ping.png`, `combined.png`, `metadata.txt`, `run.log` and `status.txt`. Status is `running`, `complete` or `failed (exit code)`. Abrupt termination may leave `running`. Only complete runs can be compared. Comparison creates a unique directory with `comparison.png` and `sources.txt`. All artifacts stay local.
+
+The `--device` and `--config` values are portable identifiers, not hardware detection or configuration actions. Neither router configuration nor operating system settings are changed by benchmarks. The original implementation's three separate RRUL runs have been replaced with a single run and three offline plots. Comparison order is explicitly selected rather than inferred from filename patterns.
+
+## Target architecture (not implemented)
+
+```mermaid
+flowchart TD
+  CLI[Python CLI] --> ORCH[Profiles and orchestration]
+  ORCH --> F[Flent adapter]
+  ORCH --> I[iperf3 adapter]
+  ORCH --> P[Ping adapter]
+  F --> R[Raw results and versioned metadata]
+  I --> R
+  P --> R
+  R --> A[Analysis and comparisons]
+  A --> H[HTML, PNG, CSV or JSON]
+```
+
+Add a versioned metadata schema, explicit offline replotting, and additional benchmark profiles. Preserve backend-specific raw artifacts and keep test adapters independent from environment-specific router control.
+
+## Benchmark validity
+
+Record topology, link speed, backend, tool versions, router configuration, SQM settings, and competing traffic locally as needed. Use repeated tests, stable conditions, and comparable axes. Keep benchmark methods consistent when comparing runs.

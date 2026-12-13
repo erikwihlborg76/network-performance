@@ -1,0 +1,35 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.local.ini
+*.local.yaml
+*.local.yml
+*.local.json
+flent_config.ini
+.flentrc
+# Generated benchmark data (can contain private metadata)
+/results/*
+!/results/.gitkeep
+/output/
+/logs/
+*.flent
+*.flent.gz
+*.flent.bz2
+*.flent.json
+*.log
+/rrul_*.png
+# Python and tools
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+/build/
+/dist/
+*.egg-info/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

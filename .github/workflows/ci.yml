@@ -1,0 +1,24 @@
+name: Offline tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bash syntax
+        if: matrix.os == 'ubuntu-latest'
+        run: for script in scripts/*.sh; do bash -n "$script" || exit 1; done
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+      - name: Offline workflow tests
+        run: uv run --locked --offline --no-python-downloads python -m unittest discover -s tests -v
