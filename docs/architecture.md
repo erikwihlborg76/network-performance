@@ -9,6 +9,7 @@ flowchart TD
   CFG --> RRUL[One live Flent RRUL run]
   RRUL --> RAW[Raw result and metadata]
   IPERF --> RAW
+  RAW --> FW[Offline firmware comparison for labeled RRUL runs]
   RAW --> DL[Download plot]
   RAW --> UL[Upload plot]
   RAW --> RTT[Ping plot]
@@ -23,6 +24,8 @@ flowchart TD
 Each benchmark creates a unique UTC-timestamped directory in the output parent. The raw Flent file is retained alongside `download.png`, `upload.png`, `ping.png`, `combined.png`, `metadata.txt`, `run.log` and `status.txt`. Status is `running`, `complete` or `failed (exit code)`. Abrupt termination may leave `running`. Only complete runs can be compared. Comparison creates a unique directory with `comparison.png` and `sources.txt`. All artifacts stay local.
 
 The `--device` and `--config` values are portable identifiers, not hardware detection or configuration actions. Neither router configuration nor operating system settings are changed by benchmarks. The original implementation's three separate RRUL runs have been replaced with a single run and three offline plots. Comparison order is explicitly selected rather than inferred from filename patterns.
+
+The [RRUL firmware report](rrul.md) compares completed sibling runs using the saved Flent captures and explicit labels. Its HTML charts summarize per-firmware medians and link to individual plots. A report failure leaves a completed measurement available for offline reanalysis.
 
 The [OpenWrt diagnostics tool](diagnostics.md) collects a read-only SSH snapshot independently of benchmark runs. It keeps the transcript and parsed sections under `logs/openwrt/`. Its offline analysis reads a saved capture and writes Markdown and JSON findings alongside the evidence.
 

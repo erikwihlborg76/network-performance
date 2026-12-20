@@ -30,6 +30,10 @@ def collect(executable, run, log, *, rcfile, target, length, title):
         executable, "rrul", "--rcfile", rcfile, "-H", target, "-l", length,
         "-t", title, "-D", run,
     ], log)
+    return raw_file(run)
+
+
+def raw_file(run):
     raw_files = [path for path in run.iterdir() if path.name.endswith(RAW_SUFFIXES) and path.is_file()]
     if len(raw_files) != 1 or not raw_files[0].stat().st_size:
         raise ValueError("Expected exactly one non-empty Flent data file")

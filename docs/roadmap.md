@@ -20,6 +20,7 @@
 ## Phase 3 — Expand
 
 - [x] Add an iperf3 bidirectional TCP profile with concurrent ICMP probes.
+- [x] Generate automatic RRUL firmware comparison reports by device and role.
 - [ ] Validate the iperf3 profile with real Windows endpoints.
 - [ ] Add iperf3 UDP and Wi-Fi benchmark profiles.
 - [ ] Add latency, loss and jitter analysis, repetition statistics and regression checks.

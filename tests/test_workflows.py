@@ -1,6 +1,7 @@
 """Offline workflow tests. All benchmark and image commands are stubbed."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from src.netbench import workflow
 
 ROOT = Path(__file__).resolve().parents[1]
 STUB = r'''#!/usr/bin/env python3
-import json, os, sys
+import gzip, json, os, sys
 from pathlib import Path
 name = Path(sys.argv[0]).name
 args = sys.argv[1:]
@@ -22,7 +23,31 @@ if name == 'flent':
     if '-i' not in args:
         print('synthetic collection log')
         if os.environ.get('MOCK_FAIL') == 'live': sys.exit(7)
-        Path(args[args.index('-D')+1], 'mock.flent.gz').write_text('synthetic')
+        raw = Path(args[args.index('-D')+1], 'mock.flent.gz')
+        if os.environ.get('MOCK_FAIL') == 'raw':
+            raw.write_text('broken gzip')
+        else:
+            length = int(args[args.index('-l')+1])
+            target = args[args.index('-H')+1]
+            series = {}
+            for direction, default in [('download', '100'), ('upload', '80')]:
+                rate = float(os.environ.get('MOCK_' + direction.upper(), default))
+                for marking in ('BE', 'BK', 'CS5', 'EF'):
+                    series[f'TCP {direction} {marking}'] = {
+                        'MEAN_VALUE': rate / 4, 'UNITS': 'Mbits/s', 'CONG_CONTROL': 'cubic',
+                    }
+            start = 1700000000
+            ramp = float(os.environ.get('MOCK_RTT', '10'))
+            samples = [{'t': start + t, 'val': rtt} for t, rtt in
+                       [(0, 2), (1, 4), (5, ramp), (5.2, ramp + 10), (5.4, ramp + 20),
+                        (5.6, ramp + 30), (length + 5.2, 900)]]
+            with gzip.open(raw, 'wt', encoding='utf-8') as out:
+                json.dump({'metadata': {
+                    'NAME': 'rrul', 'LENGTH': length, 'TOTAL_LENGTH': length + 10,
+                    'STEP_SIZE': float(os.environ.get('MOCK_STEP', '0.2')), 'FAILED_RUNNERS': 0,
+                    'FLENT_VERSION': '2.2.0', 'IP_VERSION': 4, 'HOSTS': [target],
+                    'LOCAL_HOST': 'test-client', 'T0': '2023-11-14T22:13:20Z', 'SERIES_META': series,
+                }, 'raw_values': {'Ping (ms) ICMP': samples}}, out)
     else:
         if os.environ.get('MOCK_FAIL') == 'plot': sys.exit(8)
         Path(args[args.index('-o')+1]).write_text('synthetic plot')
@@ -131,6 +156,76 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn('Comparison plot missing or empty', failed.stderr)
 
+    def test_firmware_report_uses_repeat_medians_and_matches_role(self):
+        older = self.run_ok('--role', 'ap', '--firmware', 'OpenWrt', MOCK_DOWNLOAD='60')
+        self.assertIn('Add a run from another firmware', (older/'firmware-report.html').read_text(encoding='utf-8'))
+        self.run_ok('--role', 'ap', '--firmware', 'OpenWrt', MOCK_DOWNLOAD='100')
+        self.run_ok('--role', 'router', '--firmware', 'Router-only firmware')
+        self.run_ok('--role', 'ap', '--firmware', 'Different cadence', MOCK_STEP='0.5')
+        latest = self.run_ok('--role', 'ap', '--firmware', 'ImmortalWrt <mt_wifi>', MOCK_DOWNLOAD='120')
+        report = latest/'firmware-report.html'
+        html = report.read_text(encoding='utf-8')
+        self.assertIn('OpenWrt (2)', html)
+        self.assertIn('<span>OpenWrt</span><b>80.0</b><meter', html)
+        self.assertIn('ImmortalWrt &lt;mt_wifi&gt; (1)', html)
+        self.assertIn('<td>3.0</td><td>25.0</td><td>38.5</td><td>4</td>', html)
+        self.assertIn(f'../{older.name}/combined.png', html)
+        self.assertNotIn('Router-only firmware', html)
+        self.assertNotIn('Different cadence', html)
+        metadata = (latest/'metadata.txt').read_text(encoding='utf-8')
+        self.assertIn('role=ap', metadata)
+        self.assertIn('firmware=ImmortalWrt <mt_wifi>', metadata)
+
+    def test_offline_firmware_report_skips_unusable_and_mismatched_captures(self):
+        flags = ('--role', 'ap', '--firmware', 'OpenWrt')
+        reference = self.run_ok(*flags)
+        original = (reference/'metadata.txt').read_text(encoding='utf-8')
+        for field in ('device', 'configuration', 'target', 'length_seconds', 'rcfile_sha256', 'platform'):
+            sibling = shutil.copytree(reference, self.out/f'different-{field}')
+            rows = original.replace('firmware=OpenWrt', 'firmware=Excluded').splitlines()
+            rows = [f'{field}=different' if row.startswith(f'{field}=') else row for row in rows]
+            (sibling/'metadata.txt').write_text('\n'.join(rows), encoding='utf-8')
+        broken = shutil.copytree(reference, self.out/'broken-capture')
+        failed = shutil.copytree(reference, self.out/'failed-capture')
+        (broken/'mock.flent.gz').write_text('corrupt')
+        (failed/'status.txt').write_text('failed (1)')
+        untagged = self.run_ok()
+        self.assertNotEqual(self.invoke('firmware-report', untagged).returncode, 0)
+        calls_before = self.calls()
+        raw_before = (reference/'mock.flent.gz').read_bytes()
+        result = self.invoke('firmware-report', reference)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        html = Path(result.stdout.strip()).read_text(encoding='utf-8')
+        self.assertIn('OpenWrt (1)', html)
+        self.assertIn('Unreadable captures excluded (1)', html)
+        self.assertIn('broken-capture', html)
+        self.assertNotIn('failed-capture', html)
+        self.assertNotIn('Excluded', html)
+        self.assertEqual(self.calls(), calls_before)
+        self.assertEqual((reference/'mock.flent.gz').read_bytes(), raw_before)
+
+    def test_firmware_options_and_default_configuration(self):
+        for args in (('--role', 'ap'), ('--firmware', 'OpenWrt'),
+                     ('--role', 'ap', '--firmware', 'Line\nbreak'),
+                     ('--backend', 'iperf3', '--role', 'ap', '--firmware', 'OpenWrt')):
+            with self.subTest(args=args):
+                self.assertNotEqual(self.benchmark(*args).returncode, 0)
+        self.assertEqual(self.calls(), [])
+        result = self.invoke('benchmark', '--device', 'example', '--role', 'ap', '--firmware', 'OpenWrt',
+                             '--target', '192.0.2.10', '--rcfile', self.rc, '--output-dir', self.out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = Path(result.stdout.splitlines()[-1])
+        self.assertIn('configuration=default', (run/'metadata.txt').read_text(encoding='utf-8'))
+
+    def test_firmware_report_rejects_bad_raw_result(self):
+        result = self.benchmark('--role', 'ap', '--firmware', 'OpenWrt', MOCK_FAIL='raw')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cannot analyze', result.stderr)
+        run = next(self.out.iterdir())
+        self.assertIn('failed', (run/'status.txt').read_text())
+        self.assertEqual((run/'mock.flent.gz').read_text(), 'broken gzip')
+        self.assertFalse((run/'firmware-report.html').exists())
+
     def test_platform_detects_wsl_from_distro_or_kernel(self):
         cases = (
             ('Linux', '6.6.1', 'Ubuntu', 'wsl'),
@@ -146,7 +241,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(workflow.benchmark_platform(), expected)
 
     def test_help(self):
-        for name in ('benchmark', 'compare'):
+        for name in ('benchmark', 'compare', 'firmware-report'):
             proc = self.invoke(name,'--help')
             self.assertEqual(proc.returncode,0,proc.stderr)
             self.assertIn('usage:', proc.stdout.lower())

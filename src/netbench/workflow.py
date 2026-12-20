@@ -2,6 +2,7 @@
 
 from configparser import ConfigParser, Error as ConfigError
 from datetime import datetime, timezone
+from hashlib import sha256
 import os
 from pathlib import Path
 import platform
@@ -11,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import flent, iperf3
+from . import flent, iperf3, rrul_report
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,7 +85,15 @@ def benchmark_platform():
 
 
 def benchmark(*, backend="rrul", port=None, device, configuration, target, length, rcfile, output_dir,
-              throughput_bounds, latency_bounds):
+              throughput_bounds, latency_bounds, role=None, firmware=None):
+    if (role is None) != (firmware is None):
+        raise ValueError("Specify --role and --firmware together")
+    if role and backend != "rrul":
+        raise ValueError("--role and --firmware require the RRUL backend")
+    if configuration is None:
+        if not role:
+            raise ValueError("Specify --config for runs without --role and --firmware")
+        configuration = "default"
     if backend == "rrul":
         if port is not None:
             raise ValueError("--port requires --backend iperf3")
@@ -109,7 +118,11 @@ def benchmark(*, backend="rrul", port=None, device, configuration, target, lengt
         port = port or 5201
         name = "iperf3"
 
-    run = new_directory(output_dir or RESULTS, f"{backend}-{device}-{configuration}")
+    prefix = f"{backend}-{device}-{configuration}"
+    if role:
+        firmware_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", firmware).strip("-._")[:40] or "firmware"
+        prefix = f"{backend}-{device}-{role}-{firmware_slug}-{configuration}"
+    run = new_directory(output_dir or RESULTS, prefix)
     try:
         write_status(run, "running")
         print(f"{name}: {device} / {configuration} -> {target} ({length}s)\nResults: {run}", flush=True)
@@ -125,6 +138,8 @@ def benchmark(*, backend="rrul", port=None, device, configuration, target, lengt
             "throughput_bounds": throughput_bounds or "auto",
             "latency_bounds": latency_bounds or "auto",
         }
+        if role:
+            metadata.update(role=role, firmware=firmware, rcfile_sha256=sha256(rcfile.read_bytes()).hexdigest())
         if machine == "wsl":
             metadata["wsl_networking_mode"] = "not_detected"
         if backend == "iperf3":
@@ -133,7 +148,7 @@ def benchmark(*, backend="rrul", port=None, device, configuration, target, lengt
             "".join(f"{key}={value}\n" for key, value in metadata.items()), encoding="utf-8",
         )
 
-        title = f"{device} {configuration}"
+        title = f"{device} {role} {firmware_slug} {configuration}" if role else f"{device} {configuration}"
         with (run / "run.log").open("wb") as log:
             if backend == "rrul":
                 raw = flent.collect(executable, run, log, rcfile=rcfile, target=target, length=length, title=title)
@@ -148,6 +163,7 @@ def benchmark(*, backend="rrul", port=None, device, configuration, target, lengt
         combined = run / "combined.png"
         if not combined.is_file() or not combined.stat().st_size:
             raise ValueError("Combined plot missing or empty")
+        measurement = rrul_report.read_measurement(run, metadata) if role else None
         write_status(run, "complete")
     except (Exception, KeyboardInterrupt) as error:
         try:
@@ -156,6 +172,13 @@ def benchmark(*, backend="rrul", port=None, device, configuration, target, lengt
             print(f"Could not update run status: {status_error}", file=sys.stderr)
         print(f"Incomplete results: {run}", file=sys.stderr)
         raise
+    if measurement is not None:
+        try:
+            report = rrul_report.write_report(run, measurement)
+        except (OSError, ValueError):
+            print(f"RRUL results are complete in {run}. Retry with firmware-report.", file=sys.stderr)
+            raise
+        print(f"Firmware report: {report}")
     return run
 
 

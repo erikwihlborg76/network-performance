@@ -23,6 +23,10 @@ uv run --locked netbench.py compare results/rrul-router-a-sqm-on-RUN_ID results/
 
 For comparable fixed-axis plots, add `--throughput-bounds 1000,0 --latency-bounds 50,0` to both runs. The toolkit accepts `upper,lower` values in Mbps and ms, an upper bound alone, or `,lower` for a lower bound alone. Values outside the displayed range may be clipped. Autoscaling is the default. Keep the unmodified raw results.
 
+### Compare firmware by role
+
+Use `--role ap` or `--role router` and give each build a reusable `--firmware` label. Every completed labeled RRUL run generates an offline HTML report with throughput and latency charts. It compares matching runs in the same results directory. See the [firmware comparison guide](docs/rrul.md) for a complete command and recommended Wi-Fi test settings.
+
 ## Quick start with iperf3
 
 Use a client and a separate authorized server on opposite sides of the link you want to measure. Install iperf3 on both machines. For Windows, run this in PowerShell and open a new terminal afterward. [WinGet iperf3 manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/ar51an/iPerf3)
@@ -76,6 +80,7 @@ Raw captures and the generated Markdown and JSON reports stay in the ignored `lo
 - Flent RRUL and bidirectional iperf3 benchmarks with download, upload, and latency plots.
 - Unique timestamped run directories; no overwriting older measurements.
 - Explicit device/configuration labels, duration, target and optional graph bounds.
+- RRUL firmware comparisons by device and role with automatic HTML reports.
 - Combined vertical report and explicit side-by-side comparison of completed runs.
 - Run metadata, platform detection, and failure status.
 - Mocked workflow tests that run on Windows without a live test server.
