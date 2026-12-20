@@ -15,6 +15,9 @@ jobs:
       - name: Bash syntax
         if: matrix.os == 'ubuntu-latest'
         run: for script in scripts/*.sh; do bash -n "$script" || exit 1; done
+      - name: Offline OpenWrt diagnostics tests
+        shell: pwsh
+        run: ./tools/test-openwrt-diagnostics.ps1
       - name: Set up uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:

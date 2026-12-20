@@ -24,6 +24,8 @@ Each benchmark creates a unique UTC-timestamped directory in the output parent. 
 
 The `--device` and `--config` values are portable identifiers, not hardware detection or configuration actions. Neither router configuration nor operating system settings are changed by benchmarks. The original implementation's three separate RRUL runs have been replaced with a single run and three offline plots. Comparison order is explicitly selected rather than inferred from filename patterns.
 
+The [OpenWrt diagnostics tool](diagnostics.md) collects a read-only SSH snapshot independently of benchmark runs. It keeps the transcript and parsed sections under `logs/openwrt/`. Its offline analysis reads a saved capture and writes Markdown and JSON findings alongside the evidence.
+
 ## Target architecture (not implemented)
 
 ```mermaid

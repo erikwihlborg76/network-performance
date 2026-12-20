@@ -60,6 +60,17 @@ Keep comparisons within the same backend. The iperf3 test measures bidirectional
 
 Use `uv run --locked netbench.py --help` to see the available commands. Argument parsing errors use exit status 2.
 
+## OpenWrt diagnostics
+
+Collect and analyze a read-only SSH snapshot of a running OpenWrt router or AP. From PowerShell 7, run the following command and enter your SSH target when prompted.
+
+```powershell
+$target = Read-Host 'OpenWrt SSH target'
+pwsh -File tools/openwrt-diagnostics.ps1 -Target $target
+```
+
+Raw captures and the generated Markdown and JSON reports stay in the ignored `logs/openwrt/` directory. See the [diagnostics guide](docs/diagnostics.md) for SSH setup and offline reanalysis. If Windows PowerShell blocks the script on a WSL share, use the [command for WSL checkouts](docs/diagnostics.md#run-from-windows-powershell-on-a-wsl-checkout).
+
 ## Current capabilities
 
 - Flent RRUL and bidirectional iperf3 benchmarks with download, upload, and latency plots.
@@ -77,6 +88,7 @@ Use `uv run --locked netbench.py --help` to see the available commands. Argument
 | `pyproject.toml`, `uv.lock` | Python project metadata and environment lockfile |
 | `src/netbench/` | CLI, run management, and benchmark backends |
 | `scripts/` | RRUL client installer and optional compatibility commands |
+| `tools/` | OpenWrt SSH snapshot collection, offline analysis and tests |
 | `config/` | Public example Flent rcfile; local configuration is ignored |
 | `tests/` | Offline automated tests |
 | `docs/` | Installation, architecture, development roadmap and reusable agent tasks |
@@ -92,9 +104,10 @@ Targets, hostnames, timestamps, topology, hardware, routes, notes and addresses 
 
 ```powershell
 uv run --locked python -m unittest discover -s tests -v
+pwsh -File tools/test-openwrt-diagnostics.ps1
 ```
 
-The tests use synthetic benchmark output. See the [agent instructions](AGENTS.md) and [roadmap](docs/roadmap.md).
+The tests use synthetic benchmark and diagnostic data. See the [agent instructions](AGENTS.md) and [roadmap](docs/roadmap.md).
 
 ## License
 
