@@ -8,6 +8,7 @@
 *.local.json
 flent_config.ini
 .flentrc
+/config/local/
 # Generated benchmark data (can contain private metadata)
 /results/*
 !/results/.gitkeep
@@ -15,6 +16,7 @@ flent_config.ini
 /logs/
 *.flent
 *.flent.gz
+rrul-flent.gz
 *.flent.bz2
 *.flent.json
 *.log

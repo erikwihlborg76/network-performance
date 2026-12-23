@@ -1,4 +1,5 @@
 """Offline workflow tests. All benchmark and image commands are stubbed."""
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import shutil
@@ -7,9 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from src.netbench import workflow
+from src.netbench import flent, workflow
 
 ROOT = Path(__file__).resolve().parents[1]
 STUB = r'''#!/usr/bin/env python3
@@ -19,7 +20,9 @@ name = Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ['MOCK_CALLS'], 'a') as f:
     f.write(json.dumps([name, *args]) + '\n')
-if name == 'flent':
+if name in ('ip', 'powershell', 'powershell.exe'):
+    print('[]' if name == 'ip' else '{"state":"unavailable"}')
+elif name == 'flent':
     if '-i' not in args:
         print('synthetic collection log')
         if os.environ.get('MOCK_FAIL') == 'live': sys.exit(7)
@@ -63,7 +66,7 @@ class WorkflowTests(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.bin = self.base / 'bin'
         self.bin.mkdir()
-        for name in ('flent', 'netperf', 'magick'):
+        for name in ('flent', 'netperf', 'magick', 'ip', 'powershell' if os.name == 'nt' else 'powershell.exe'):
             path = self.bin / name
             path.write_text(STUB, encoding='utf-8')
             if os.name == 'nt':
@@ -77,6 +80,7 @@ class WorkflowTests(unittest.TestCase):
         self.env.pop('NETBENCH_TARGET', None)
         self.env.update(PATH=str(self.bin)+os.pathsep+self.env['PATH'], MOCK_CALLS=str(self.calls_file))
         self.env.pop('MOCK_FAIL', None)
+        self.env['NETBENCH_WIRELESS_CONFIG'] = str(self.base/'wireless.local.json')
         self.rc = ROOT / 'config/flent.example.ini'
 
     def invoke(self, command, *args, **env):
@@ -104,7 +108,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(flent),4)
         self.assertNotIn('-i',flent[0])
         self.assertEqual([x[x.index('-p')+1] for x in flent[1:]],['download','upload','ping'])
-        self.assertTrue(all(x[x.index('-i')+1]==str(run/'mock.flent.gz') for x in flent[1:]))
+        self.assertTrue(all(x[x.index('-i')+1]==str(run/'rrul-flent.gz') for x in flent[1:]))
+        self.assertTrue((run / "rrul-flent.gz").is_file())
+        self.assertFalse((run / "mock.flent.gz").exists())
+        self.assertRegex(run.name, r"^rrul-router-a-\d{8}-\d{4}-sqm-on(?:-\d+)?$")
         self.assertIn('--bounds-y=160,260', flent[1])
         self.assertIn('--bounds-y=2,', flent[3])
         self.assertIn('latency_bounds=,2', (run/'metadata.txt').read_text())
@@ -112,6 +119,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual((run/'status.txt').read_text().strip(),'complete')
         for name in ['download.png','upload.png','ping.png','combined.png','metadata.txt','run.log']:
             self.assertTrue((run/name).exists(),name)
+
+    def test_rrul_directory_uses_local_date_and_minutes_with_collision_suffixes(self):
+        firmware = "ExampleFirmware 1.0 OpenWrt 25.12 SNAPSHOT r0-3-deadbeef"
+        label = workflow.firmware_directory_label(firmware)
+        prefix = "rrul-device-a-ap"
+        utc_start = datetime(2026, 12, 21, 23, 49, 51, tzinfo=timezone.utc)
+        started = Mock(wraps=utc_start)
+        started.astimezone.return_value = utc_start.astimezone(timezone(timedelta(hours=1)))
+        first = workflow.new_directory(self.out, prefix, rrul_started=started, rrul_suffix=label)
+        second = workflow.new_directory(self.out, prefix, rrul_started=started, rrul_suffix=label)
+        self.assertEqual(first.name, "rrul-device-a-ap-20261222-0049-ExampleFirmware-1.0-OpenWrt-25.12")
+        self.assertEqual(second.name, f"{first.name}-02")
+        self.assertTrue(first.is_dir())
+        self.assertTrue(second.is_dir())
 
     def test_unique_results_and_explicit_comparison(self):
         one,two = self.run_ok(),self.run_ok()
@@ -121,6 +142,30 @@ class WorkflowTests(unittest.TestCase):
         path = Path(result.stdout.strip())
         self.assertTrue(path.is_file())
         self.assertEqual((path.parent/'sources.txt').read_text().splitlines(),[str(two/'combined.png'),str(one/'combined.png')])
+
+    def test_replot_saved_rrul_at_shared_bounds_without_collection(self):
+        older, newer = self.run_ok(), self.run_ok()
+        original = (older / "combined.png").read_bytes()
+        legacy_capture = older / "mock.flent.gz"
+        (older / flent.RRUL_CAPTURE).rename(legacy_capture)
+        (newer / "combined.png").unlink()
+        call_count = len(self.calls())
+
+        result = self.invoke("compare", newer, "--replot", "--latency-bounds", "250,0",
+                             "--output-dir", self.base / "comparisons", older)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = Path(result.stdout.strip())
+        self.assertTrue(output.is_file())
+        calls = [args for args in self.calls()[call_count:] if args[0] == "flent"]
+        self.assertEqual([args[args.index("-p") + 1] for args in calls], ["totals_bandwidth", "ping"] * 2)
+        for args, bound in zip(calls, ["0,1000", "0,250"] * 2):
+            self.assertIn("-i", args)
+            self.assertIn(f"--bounds-y={bound}", args)
+            self.assertTrue({"--figure-width=12", "--figure-height=4.5", "--figure-dpi=100"}.issubset(args))
+        self.assertEqual((older / "combined.png").read_bytes(), original)
+        self.assertFalse((newer / "combined.png").exists())
+        self.assertEqual((output.parent / "sources.txt").read_text().splitlines(),
+                         [str(newer / flent.RRUL_CAPTURE), str(legacy_capture)])
 
     def test_missing_target_and_invalid_label_no_traffic(self):
         self.assertNotEqual(self.benchmark(target=False).returncode,0)
@@ -168,7 +213,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('OpenWrt (2)', html)
         self.assertIn('<span>OpenWrt</span><b>80.0</b><meter', html)
         self.assertIn('ImmortalWrt &lt;mt_wifi&gt; (1)', html)
-        self.assertIn('<td>3.0</td><td>25.0</td><td>38.5</td><td>4</td>', html)
+        self.assertIn('<td>3.0</td><td>25.0</td><td>38.5</td><td>39.7</td><td>4</td>', html)
         self.assertIn(f'../{older.name}/combined.png', html)
         self.assertNotIn('Router-only firmware', html)
         self.assertNotIn('Different cadence', html)
@@ -187,12 +232,14 @@ class WorkflowTests(unittest.TestCase):
             (sibling/'metadata.txt').write_text('\n'.join(rows), encoding='utf-8')
         broken = shutil.copytree(reference, self.out/'broken-capture')
         failed = shutil.copytree(reference, self.out/'failed-capture')
-        (broken/'mock.flent.gz').write_text('corrupt')
+        (broken / flent.RRUL_CAPTURE).write_text('corrupt')
         (failed/'status.txt').write_text('failed (1)')
         untagged = self.run_ok()
         self.assertNotEqual(self.invoke('firmware-report', untagged).returncode, 0)
         calls_before = self.calls()
-        raw_before = (reference/'mock.flent.gz').read_bytes()
+        legacy_capture = reference / "legacy.flent.gz"
+        (reference / flent.RRUL_CAPTURE).rename(legacy_capture)
+        raw_before = legacy_capture.read_bytes()
         result = self.invoke('firmware-report', reference)
         self.assertEqual(result.returncode, 0, result.stderr)
         html = Path(result.stdout.strip()).read_text(encoding='utf-8')
@@ -202,7 +249,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('failed-capture', html)
         self.assertNotIn('Excluded', html)
         self.assertEqual(self.calls(), calls_before)
-        self.assertEqual((reference/'mock.flent.gz').read_bytes(), raw_before)
+        self.assertEqual(legacy_capture.read_bytes(), raw_before)
 
     def test_firmware_options_and_default_configuration(self):
         for args in (('--role', 'ap'), ('--firmware', 'OpenWrt'),
@@ -216,6 +263,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         run = Path(result.stdout.splitlines()[-1])
         self.assertIn('configuration=default', (run/'metadata.txt').read_text(encoding='utf-8'))
+        self.assertRegex(run.name, r"^rrul-example-ap-\d{8}-\d{4}-OpenWrt(?:-\d+)?$")
 
     def test_firmware_report_rejects_bad_raw_result(self):
         result = self.benchmark('--role', 'ap', '--firmware', 'OpenWrt', MOCK_FAIL='raw')
@@ -223,7 +271,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('Cannot analyze', result.stderr)
         run = next(self.out.iterdir())
         self.assertIn('failed', (run/'status.txt').read_text())
-        self.assertEqual((run/'mock.flent.gz').read_text(), 'broken gzip')
+        self.assertEqual((run / flent.RRUL_CAPTURE).read_text(), 'broken gzip')
         self.assertFalse((run/'firmware-report.html').exists())
 
     def test_platform_detects_wsl_from_distro_or_kernel(self):
@@ -241,7 +289,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(workflow.benchmark_platform(), expected)
 
     def test_help(self):
-        for name in ('benchmark', 'compare', 'firmware-report'):
+        for name in ('benchmark', 'compare', 'firmware-report', 'sqm', 'sqm-report'):
             proc = self.invoke(name,'--help')
             self.assertEqual(proc.returncode,0,proc.stderr)
             self.assertIn('usage:', proc.stdout.lower())

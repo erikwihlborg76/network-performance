@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 
-from . import rrul_report, workflow
+from . import lab, rrul_report, sqm, sqm_analysis, sqm_plan, workflow
 
 
 def identifier(value):
@@ -49,9 +49,26 @@ def path(value):
     return Path(value)
 
 
+def repeats(value):
+    if not re.fullmatch(r"[1-9][0-9]?", value) or int(value) > 50:
+        raise argparse.ArgumentTypeError("use a repeat count from 1 to 50")
+    return int(value)
+
+
 def make_parsers():
     parser = argparse.ArgumentParser(description="Network performance benchmarking toolkit.", allow_abbrev=False)
     commands = parser.add_subparsers(required=True)
+
+    apply_wifi = commands.add_parser("wifi-apply", help="Apply a private Wi-Fi profile over SSH", allow_abbrev=False)
+    test = commands.add_parser("test", help="Run repeated RRUL trials with device observations", allow_abbrev=False)
+    for guided in (apply_wifi, test):
+        guided.add_argument("--profile", default="lab", metavar="NAME", help="profile in config/local/ (default lab)")
+        action = guided.add_mutually_exclusive_group()
+        action.add_argument("--dry-run", action="store_true", help="preview the profile without connecting or running traffic")
+        action.add_argument("--refresh-host-key", action="store_true",
+                            help="prompt for the AP's verified public SSH host key after a firmware flash")
+    test.add_argument("--role", required=True, choices=("ap", "router"))
+    test.add_argument("--repeat", type=repeats, metavar="N", help="override the profile repeat count")
 
     benchmark = commands.add_parser(
         "benchmark", help="Run one benchmark and generate its plots", allow_abbrev=False,
@@ -60,7 +77,7 @@ def make_parsers():
     benchmark.add_argument("--device", required=True, type=identifier, metavar="ID")
     benchmark.add_argument("--config", type=identifier, metavar="LABEL",
                            help="test setup label (required except for labeled RRUL runs, which default to 'default')")
-    benchmark.add_argument("--role", choices=("router", "ap"), help="RRUL device role (requires --firmware)")
+    benchmark.add_argument("--role", choices=("router", "ap"), help="RRUL role with --firmware, or iperf3 AP role with --config")
     benchmark.add_argument("--firmware", type=firmware_label, metavar="NAME",
                            help="RRUL firmware name and optional version (requires --role)")
     benchmark.add_argument(
@@ -93,11 +110,37 @@ def make_parsers():
         "--output-dir", type=path, metavar="DIR",
         help="parent for unique comparison directories (default results/comparisons/)",
     )
+    compare.add_argument("--replot", action="store_true", help="redraw saved RRUL data at shared scales without running traffic")
+    compare.add_argument("--throughput-bounds", type=bounds, metavar="BOUNDS",
+                         help="throughput bounds for --replot (default 1000,0 Mbps)")
+    compare.add_argument("--latency-bounds", type=bounds, metavar="BOUNDS",
+                         help="latency bounds for --replot (default 1000,0 ms)")
     compare.add_argument("runs", nargs="*", type=path, metavar="RUN_DIR", help="at least two completed run directories")
     report = commands.add_parser(
         "firmware-report", help="Refresh the firmware comparison for a saved RRUL run", allow_abbrev=False,
     )
     report.add_argument("run", type=path, metavar="RUN_DIR", help="completed RRUL run collected with --role and --firmware")
+    suite = commands.add_parser(
+        "sqm", help="Plan or run operator-guided wired SQM trials", allow_abbrev=False,
+    )
+    suite.add_argument("--plan", type=path, metavar="FILE", help="private SQM plan in JSON")
+    suite.add_argument("--dry-run", action="store_true", help="preview without tool, DNS, route or SSH queries")
+    suite.add_argument("--output-dir", type=path, metavar="DIR", help="parent for a new suite (default results/)")
+    options = suite.add_mutually_exclusive_group()
+    options.add_argument("--stage", choices=("control", "baseline"), help="run a separate direct control or only the baseline")
+    options.add_argument("--rate", type=sqm_plan.rate_pair, metavar="DOWN[,UP]", help="run one shaping setting in Mbps")
+    suite.add_argument("--resume", type=path, metavar="SUITE_DIR", help="retry unfinished trials in a saved suite")
+    suite.add_argument("--control-from", type=path, metavar="SUITE_DIR", help="link an existing completed direct control")
+    suite.add_argument("--ssh", action="store_true", help="enable optional read-only SSH via the configured alias")
+    suite.add_argument("--manual-queues", type=path, metavar="DIR", help="read timestamped manual qdisc snapshots")
+    suite.add_argument("--confirm-setting", action="store_true", help="confirm one setting for noninteractive collection")
+    suite.add_argument("--confirm-path", action="store_true",
+                       help="affirm the direct path or the WAN source already observed on the guest")
+    suite.add_argument("--exploratory", action="store_true", help="allow unverified trials without certifying capacity")
+
+    summary = commands.add_parser("sqm-report", help="Regenerate an SQM report without traffic", allow_abbrev=False)
+    summary.add_argument("suite", type=path, metavar="SUITE_DIR")
+    summary.add_argument("--manual-queues", type=path, metavar="DIR", help="attach saved snapshots by unique trial name")
     return parser, compare
 
 
@@ -121,10 +164,22 @@ def main(argv=None):
 
     os.umask(0o077)
     try:
-        if command == "compare":
-            output = workflow.compare(args.runs, args.output_dir)
+        if command == "wifi-apply":
+            output = lab.apply(args.profile, args.dry_run, refresh_host_key=args.refresh_host_key)
+        elif command == "test":
+            output = lab.test(args.profile, args.role, args.repeat, args.dry_run, refresh_host_key=args.refresh_host_key)
+        elif command == "compare":
+            output = workflow.compare(args.runs, args.output_dir, replot=args.replot,
+                                      throughput_bounds=args.throughput_bounds, latency_bounds=args.latency_bounds)
         elif command == "firmware-report":
             output = rrul_report.write_report(args.run)
+        elif command == "sqm":
+            output = sqm.run(args.plan, output_dir=args.output_dir, stage=args.stage, rate=args.rate,
+                             dry_run=args.dry_run, resume=args.resume, control=args.control_from,
+                             use_ssh=args.ssh, manual=args.manual_queues, confirmed_setting=args.confirm_setting,
+                             confirmed_path=args.confirm_path, exploratory=args.exploratory)
+        elif command == "sqm-report":
+            output = sqm_analysis.report(args.suite.resolve(), args.manual_queues)
         else:
             output = workflow.benchmark(
                 backend=args.backend, port=args.port, device=args.device, configuration=args.config, target=args.target,
@@ -139,5 +194,6 @@ def main(argv=None):
         print("Interrupted", file=sys.stderr)
         return 130
 
-    print(output)
+    if output is not None:
+        print(output)
     return 0

@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "target": "192.0.2.10",
+  "lan_gateway": "198.51.100.1",
+  "wan_source": "192.0.2.20",
+  "device": "lab-router",
+  "firmware": "REPLACE_WITH_EXACT_BUILD",
+  "queue_discipline": "cake",
+  "overhead_bytes": 44,
+  "acceleration": "disabled",
+  "competing_traffic": "none expected",
+  "link_mbps": [
+    1000,
+    1000
+  ],
+  "duration": 60,
+  "repeats": 3,
+  "idle": 10,
+  "cooldown": 10,
+  "warmup": 5,
+  "rates_mbps": [
+    [
+      100,
+      100
+    ],
+    [
+      250,
+      250
+    ],
+    [
+      500,
+      500
+    ],
+    [
+      880,
+      880
+    ]
+  ],
+  "include_rrul": false,
+  "policy": {
+    "accepted": false,
+    "payload_fraction": 0.9,
+    "added_p95_ms": 10,
+    "added_p99_ms": 25,
+    "min_coverage": 0.8
+  },
+  "router": {
+    "ssh_alias": "lab-router-ssh",
+    "wan_network": "wan"
+  }
+}

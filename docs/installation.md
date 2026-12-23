@@ -38,6 +38,8 @@ Install uv inside WSL if needed, then open a fresh WSL shell. The toolkit's Pyth
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
+For a [wired SQM suite](sqm.md), the WSL2 distribution also needs a Linux iperf3 build with `--bidir`. The client can preview a sanitized SQM plan before any benchmark tools are installed. For a [wireless AP capture](wireless.md) in WSL2, Windows interop supplies the host route and association where permitted.
+
 ## Prepare netserver
 
 On a separate authorized Ubuntu or Debian server, install netperf and check whether the package has started a listener. [Netserver manual](https://manpages.debian.org/trixie/netperf/netserver.1.en.html) · [Socket inspection manual](https://manpages.debian.org/trixie/iproute2/ss.8.en.html)

@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "device": "device-a",
+  "ssh": {
+    "host": "device.example.invalid",
+    "user": "root",
+    "port": 22
+  },
+  "firmware_label": null,
+  "wifi": {
+    "country": null,
+    "startup_timeout": 150,
+    "2.4ghz": {
+      "radio": null,
+      "interface": null,
+      "mode": "HE",
+      "channel": 1,
+      "width_mhz": 20,
+      "security": "wpa2",
+      "ssid": "",
+      "password": ""
+    },
+    "5ghz": {
+      "radio": null,
+      "interface": null,
+      "mode": "HE",
+      "channel": 100,
+      "width_mhz": 80,
+      "security": "wpa2-wpa3",
+      "ssid": "",
+      "password": ""
+    }
+  },
+  "rrul": {
+    "netperf_server": "netserver.example.invalid",
+    "length": 60,
+    "delay": 5,
+    "step_size": 0.2,
+    "ip_version": 4,
+    "repeats": 3,
+    "cooldown": 10,
+    "plots": { "throughput_max_mbps": 1000, "latency_max_ms": 1000 },
+    "roles": {
+      "ap": { "setup": "lab", "netperf_server": null },
+      "router": { "setup": "lab", "netperf_server": null }
+    }
+  }
+}
